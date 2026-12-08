@@ -26,7 +26,7 @@
     MarkdownLinkCheck           = 'latest'
     'DscResource.AnalyzerRules' = 'latest'
     'DscResource.DocGenerator'  = 'latest'
-    PSDesiredStateConfiguration = 'latest'
+    PSDesiredStateConfiguration = '2.0.8'
     xDscResourceDesigner        = 'latest'
 
 }

@@ -14,6 +14,50 @@
 
 param ()
 
+function Initialize-GeneratorDscEngine
+{
+    <#
+        Microsoft365DSC 2.x requires M365DSC.PSDesiredStateConfiguration, which also claims the module name
+        PSDesiredStateConfiguration. Module auto-loading takes whichever engine comes first on the module path.
+        Import the engine pinned in RequiredModules.psd1 globally before anything calls Get-DscResource, and
+        fail early unless exactly one module of that name is loaded.
+    #>
+    param ()
+
+    $requiredModules = Import-PowerShellDataFile -Path (Join-Path -Path $BuildRoot -ChildPath 'RequiredModules.psd1')
+    $engineVersion = $requiredModules.PSDesiredStateConfiguration
+
+    Get-Module -Name PSDesiredStateConfiguration, M365DSC.PSDesiredStateConfiguration |
+        Where-Object -FilterScript { $_.ModuleBase -like '*M365DSC.PSDesiredStateConfiguration*' } |
+            Remove-Module -Force
+
+    $importParameters = @{
+        Name   = 'PSDesiredStateConfiguration'
+        Global = $true
+    }
+    if ($engineVersion -and $engineVersion -ne 'latest')
+    {
+        $importParameters.RequiredVersion = $engineVersion
+    }
+    else
+    {
+        Write-Warning -Message 'PSDesiredStateConfiguration is not pinned in RequiredModules.psd1. Pin it so that the engine is predictable.'
+    }
+
+    if (-not (Get-Module -Name PSDesiredStateConfiguration))
+    {
+        Import-Module @importParameters
+    }
+
+    $engine = @(Get-Module -Name PSDesiredStateConfiguration)
+    if ($engine.Count -ne 1)
+    {
+        throw "Expected exactly one loaded module named 'PSDesiredStateConfiguration' but found $($engine.Count): $(($engine | ForEach-Object -Process { "$($_.Version) in $($_.ModuleBase)" }) -join ', ')."
+    }
+
+    Write-Build DarkGray "DSC engine: PSDesiredStateConfiguration $($engine[0].Version) ($($engine[0].ModuleBase))"
+}
+
 function ConvertTo-PowerShellType
 {
     param (
@@ -149,7 +193,24 @@ function New-DscCompositeResourceCode
     [void]$code.AppendLine("configuration $CompositeResourceName {")
     [void]$code.AppendLine('    param (')
 
-    $m = Import-Module -Name DscBuildHelpers -Force -PassThru
+    # List the module once per run instead of once per composite resource. Listing a class-based module
+    # such as Microsoft365DSC 2.x costs seconds per call.
+    if ($null -eq $script:moduleListCache)
+    {
+        $script:moduleListCache = @{}
+    }
+    if (-not $script:moduleListCache.ContainsKey($DscResourceModuleName))
+    {
+        $script:moduleListCache[$DscResourceModuleName] = @(Get-Module -Name $DscResourceModuleName -ListAvailable)
+    }
+    $listedModules = $script:moduleListCache[$DscResourceModuleName]
+
+    # Import DscBuildHelpers once per run. Re-importing it with -Force for every composite resource kept each module instance in memory (about 0.16 GB per composite).
+    if ($null -eq $script:dscBuildHelpersModule)
+    {
+        $script:dscBuildHelpersModule = Import-Module -Name DscBuildHelpers -Force -PassThru
+    }
+    $m = $script:dscBuildHelpersModule
     $dscParameters = & $m {
         param (
             [Parameter(Mandatory = $true)]
@@ -162,11 +223,15 @@ function New-DscCompositeResourceCode
 
             [Parameter(Mandatory = $true)]
             [string]
-            $DscResourceName
+            $DscResourceName,
+
+            [Parameter()]
+            [object[]]
+            $ListedModules
         )
 
         # Multiple versions can be present in PSModulePath; Get-DscResourceProperty expects a single PSModuleInfo.
-        $moduleCandidates = Get-Module -Name $DscResourceModuleName -ListAvailable
+        $moduleCandidates = $ListedModules
         if ($PSBoundParameters.ContainsKey('DscResourceModuleVersion'))
         {
             $moduleInfo = $moduleCandidates |
@@ -191,7 +256,7 @@ function New-DscCompositeResourceCode
                         }
 
                         Get-DscResourceProperty -ModuleInfo $moduleInfo -ResourceName $DscResourceName
-                    } -DscResourceModuleName $DscResourceModuleName -DscResourceModuleVersion $DscResourceModuleVersion -DscResourceName $DscResourceName |
+                    } -DscResourceModuleName $DscResourceModuleName -DscResourceModuleVersion $DscResourceModuleVersion -DscResourceName $DscResourceName -ListedModules $listedModules |
                         Where-Object -FilterScript { $_.Name -notin 'PsDscRunAsCredential', 'DependsOn' }
 
     if (-not $dscParameters)
@@ -359,6 +424,12 @@ function New-DscCompositeResourceCode
 }
 
 task Create_Dsc_Composite_Resources {
+    # Define the Sampler task variables ($SourcePath, $ProjectName, ...) so that the task can run alone.
+    . Set-SamplerTaskVariable -AsNewBuild
+
+    Initialize-GeneratorDscEngine
+    $script:moduleListCache = @{}
+    $script:dscBuildHelpersModule = $null
 
     $requiredModulesPath = Join-Path -Path $BuildRoot -ChildPath 'RequiredModules.psd1'
     $requiredModules = Import-PowerShellDataFile -Path $requiredModulesPath

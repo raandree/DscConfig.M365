@@ -1,4 +1,8 @@
 task Create_Dsc_Resource_Yaml_File {
+    # Define the Sampler task variables ($SourcePath, $ProjectName, ...) so that the task can run alone.
+    . Set-SamplerTaskVariable -AsNewBuild
+
+    Initialize-GeneratorDscEngine
 
     $requiredModulesPath = Join-Path -Path $BuildRoot -ChildPath 'RequiredModules.psd1'
     $requiredModules = Import-PowerShellDataFile -Path $requiredModulesPath
