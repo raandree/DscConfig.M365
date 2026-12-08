@@ -17,8 +17,8 @@
         PSData = @{
             Prerelease   = ''
             Tags         = @('DesiredStateConfiguration', 'DSC', 'DSCResource')
-            LicenseUri   = 'https://github.com/dsccommunity/DscConfig.M365/blob/main/LICENSE'
-            ProjectUri   = 'https://github.com/dsccommunity/DscConfig.M365'
+            LicenseUri   = 'https://github.com/raandree/DscConfig.M365/blob/main/LICENSE'
+            ProjectUri   = 'https://github.com/raandree/DscConfig.M365'
             IconUri      = 'https://dsccommunity.org/images/DSC_Logo_300p.png'
             ReleaseNotes = ''
         }
